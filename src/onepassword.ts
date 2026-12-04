@@ -148,7 +148,9 @@ function opMessage(error: unknown): string {
  *
  * An item op can't read (for example an SSH Key item whose private key field is
  * missing) is skipped and reported through `onWarning`, so one damaged item
- * doesn't stop the sync. Sign-in failures and timeouts still stop it.
+ * doesn't stop the sync. Its origin prefix goes with the warning, so the sync
+ * can keep the secrets the vault already holds from it. Sign-in failures and
+ * timeouts still stop it.
  */
 export async function readVaults(
   config: Config,
@@ -156,7 +158,7 @@ export async function readVaults(
   taken: Set<string>,
   onProgress?: Progress,
   cache?: SyncCacheState,
-  onWarning?: (message: string) => void
+  onWarning?: (message: string, keepOrigin?: string) => void
 ): Promise<Record<string, { value: string; origin: string }>> {
   const vaults = config.onePassword?.vaults ?? [];
   if (!vaults.length) return {};
@@ -198,7 +200,8 @@ export async function readVaults(
           const hit = known[listed.id];
           if (hit) kept[listed.id] = { version: '', item: hit.item };
           onWarning?.(
-            `1Password ${label}: skipped item ${name}${hit ? ' (kept its secrets from the last sync)' : ''}: ${message}`
+            `1Password ${label}: skipped item ${name} (kept the secrets it had): ${message}`,
+            `op://${vault.id}/${listed.id}/`
           );
           done++;
           return;

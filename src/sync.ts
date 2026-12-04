@@ -27,13 +27,18 @@ export interface Produced {
 export interface SyncStep {
   name: string;
   kind: 'tool' | 'script';
-  /** `warn` reports something skipped without failing the step. */
-  run(warn?: (message: string) => void): Promise<Record<string, Produced>>;
+  /**
+   * `warn` reports something skipped without failing the step; `keepOrigin`
+   * names an origin prefix whose secrets already in the vault should be kept.
+   */
+  run(warn?: (message: string, keepOrigin?: string) => void): Promise<Record<string, Produced>>;
 }
 
 export interface CollectedSecrets {
   values: Record<string, Produced & { source: string }>;
   steps: StepResult[];
+  /** Origin prefixes of things a step skipped; the vault keeps what it has from them. */
+  keepOrigins: { prefix: string; source: string }[];
 }
 
 const IGNORED = /^[._]|\.(md|txt|disabled)$/i;
@@ -200,13 +205,17 @@ function safeParse(stdout: string, step: string): Record<string, string> {
 export async function collectSecrets(steps: SyncStep[], onProgress?: Progress): Promise<CollectedSecrets> {
   const values: CollectedSecrets['values'] = {};
   const results: StepResult[] = [];
+  const keepOrigins: CollectedSecrets['keepOrigins'] = [];
   for (const [index, step] of steps.entries()) {
     let produced: Record<string, Produced>;
     const warnings: string[] = [];
     onProgress?.(`[${index + 1}/${steps.length}] ${step.name}`);
     const redactEarlier = () => redactor(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v.value])));
     try {
-      produced = await step.run((message) => warnings.push(message));
+      produced = await step.run((message, keepOrigin) => {
+        warnings.push(message);
+        if (keepOrigin) keepOrigins.push({ prefix: keepOrigin, source: step.name });
+      });
     } catch (error) {
       throw new Error(`Sync stopped at ${step.name}; the vault was not changed. ${redactEarlier()((error as Error).message)}`);
     }
@@ -219,5 +228,5 @@ export async function collectSecrets(steps: SyncStep[], onProgress?: Progress): 
       ...(warnings.length ? { warnings: warnings.map((w) => own(redact(w))) } : {}),
     });
   }
-  return { values, steps: results };
+  return { values, steps: results, keepOrigins };
 }
