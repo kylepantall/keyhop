@@ -27,7 +27,8 @@ export interface Produced {
 export interface SyncStep {
   name: string;
   kind: 'tool' | 'script';
-  run(): Promise<Record<string, Produced>>;
+  /** `warn` reports something skipped without failing the step. */
+  run(warn?: (message: string) => void): Promise<Record<string, Produced>>;
 }
 
 export interface CollectedSecrets {
@@ -139,11 +140,11 @@ export async function planSteps(
   const steps: SyncStep[] = [...byTool].map(([id, entries]) => ({
     name: `00-${id}`,
     kind: 'tool',
-    async run() {
+    async run(warn) {
       // Whole vaults first; a secret linked by name overrides the same name from a vault.
       const values: Record<string, Produced> =
         id === '1password'
-          ? await readVaults(config, stepTimeoutMs, new Set(entries.map(([name]) => name)), onProgress, cache)
+          ? await readVaults(config, stepTimeoutMs, new Set(entries.map(([name]) => name)), onProgress, cache, warn)
           : {};
       // One at a time: tools such as op show a single unlock prompt this way.
       for (const [name, ref] of entries) {
@@ -201,17 +202,22 @@ export async function collectSecrets(steps: SyncStep[], onProgress?: Progress): 
   const results: StepResult[] = [];
   for (const [index, step] of steps.entries()) {
     let produced: Record<string, Produced>;
+    const warnings: string[] = [];
     onProgress?.(`[${index + 1}/${steps.length}] ${step.name}`);
+    const redactEarlier = () => redactor(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v.value])));
     try {
-      produced = await step.run();
+      produced = await step.run((message) => warnings.push(message));
     } catch (error) {
-      const message = redactor(Object.fromEntries(Object.entries(values).map(([k, v]) => [k, v.value])))(
-        (error as Error).message
-      );
-      throw new Error(`Sync stopped at ${step.name}; the vault was not changed. ${message}`);
+      throw new Error(`Sync stopped at ${step.name}; the vault was not changed. ${redactEarlier()((error as Error).message)}`);
     }
+    const redact = redactEarlier();
+    const own = redactor(Object.fromEntries(Object.entries(produced).map(([k, v]) => [k, v.value])));
     for (const [name, entry] of Object.entries(produced)) values[name] = { ...entry, source: step.name };
-    results.push({ step: step.name, count: Object.keys(produced).length });
+    results.push({
+      step: step.name,
+      count: Object.keys(produced).length,
+      ...(warnings.length ? { warnings: warnings.map((w) => own(redact(w))) } : {}),
+    });
   }
   return { values, steps: results };
 }

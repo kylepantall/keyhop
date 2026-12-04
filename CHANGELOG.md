@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A 1Password item that `op` can't read no longer stops `keyhop sync`. The item is skipped with a warning that names it, keeps the secrets the last sync read from it, and is tried again next sync. One example is an SSH Key item without its private key field.
+- 1Password errors only suggest unlocking the desktop app and enabling CLI integration when the error is about sign-in or unlock.
+
 ## 0.10.0
 
 - Approve a plan once to run up to eight secret-backed commands or VPNHop requests in order. Biometric vaults prompt once for the plan. Sessions expire after ten minutes.

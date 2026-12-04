@@ -135,7 +135,10 @@ async function main(argv: string[]): Promise<number> {
         throw error;
       }
       spinner?.stop('Synced');
-      for (const step of result.steps) console.log(`  ${step.step}: ${step.count}`);
+      for (const step of result.steps) {
+        console.log(`  ${step.step}: ${step.count}`);
+        for (const warning of step.warnings ?? []) console.log(`    ! ${warning}`);
+      }
       console.log(`Synced ${result.total} secret(s).${result.removed.length ? ` Removed: ${result.removed.join(', ')}` : ''}`);
       if (result.rulesCleared.length)
         console.log(`Their source changed, so these lost their allowed commands: ${result.rulesCleared.join(', ')}. Re-allow with keyhop allow.`);

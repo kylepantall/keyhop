@@ -360,6 +360,7 @@ export async function runSetup(store: VaultStore, args: string[] = []): Promise<
   try {
     const result = await syncVault(store, (message) => spinner.message(message));
     spinner.stop(`Synced ${result.total} secret(s): ${result.steps.map((s) => `${s.step} (${s.count})`).join(', ') || 'no steps yet'}`);
+    for (const warning of result.steps.flatMap((s) => s.warnings ?? [])) ui.log.warn(warning);
   } catch (error) {
     spinner.error('Sync failed');
     ui.log.error((error as Error).message);
