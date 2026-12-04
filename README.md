@@ -97,6 +97,7 @@ Allowlisted commands can run headlessly. New access grants, script bypasses, sui
 | Access rules | bound to the field's 1Password id, so renaming an item renames the secret, which starts with no allowed commands |
 | Config | `onePassword.vaults` in `config.json`: `[{ "id": "…", "fields": "concealed" }]` |
 | Later syncs | only new or changed items are fetched (by 1Password's item version); deleted items drop out. The cache lives inside the encrypted vault. `keyhop sync --full` refetches everything |
+| Unreadable items | an item `op` can't read (say, an SSH Key item whose private key is missing) is skipped with a warning naming it, and keeps what the last sync read; the rest of the vault still syncs. Being signed out or locked still stops the sync |
 
 ## Your own sync scripts
 

@@ -5,7 +5,7 @@
  */
 
 import { assertName } from './config.ts';
-import { locate, PROVIDERS } from './providers.ts';
+import { locate, PROVIDERS, signInHintFor } from './providers.ts';
 import { runProcess } from './process.ts';
 import type { Config, OnePasswordVault, OnePasswordVaultCache, OpField, OpItem, Progress, SyncCacheState } from './types.ts';
 
@@ -136,17 +136,27 @@ function bar(done: number, total: number, width = 20): string {
   return `${'█'.repeat(filled)}${'░'.repeat(width - filled)}`;
 }
 
+/** op's stderr with its `[ERROR] 2026/12/04 15:56:40 ` prefix removed. */
+function opMessage(error: unknown): string {
+  return (error as Error).message.replace(/^\[ERROR\]\s+\d{4}\/\d\d\/\d\d \d\d:\d\d:\d\d\s+/, '');
+}
+
 /**
  * Reads every item (with values) from each linked vault. With `cache`, items
  * whose version stamp matches the last sync come from it, and only new or
  * changed items are fetched; the fetched result is written to `cache.next`.
+ *
+ * An item op can't read (for example an SSH Key item whose private key field is
+ * missing) is skipped and reported through `onWarning`, so one damaged item
+ * doesn't stop the sync. Sign-in failures and timeouts still stop it.
  */
 export async function readVaults(
   config: Config,
   timeoutMs: number,
   taken: Set<string>,
   onProgress?: Progress,
-  cache?: SyncCacheState
+  cache?: SyncCacheState,
+  onWarning?: (message: string) => void
 ): Promise<Record<string, { value: string; origin: string }>> {
   const vaults = config.onePassword?.vaults ?? [];
   if (!vaults.length) return {};
@@ -160,6 +170,7 @@ export async function readVaults(
       onProgress?.(`1Password ${label}: listing items`);
       const list = JSON.parse(await opJson(op, ['item', 'list', '--vault', vault.id], config, timeoutMs)) as {
         id: string;
+        title?: string;
         version?: number | string;
         updated_at?: string;
       }[];
@@ -175,9 +186,24 @@ export async function readVaults(
       });
       let done = 0;
       const get = async (listed: (typeof list)[number]) => {
-        const [item] = parseJsonObjects(
-          await opJson(op, ['item', 'get', listed.id, '--vault', vault.id, '--reveal'], config, timeoutMs)
-        ) as OpItem[];
+        let text: string;
+        try {
+          text = await opJson(op, ['item', 'get', listed.id, '--vault', vault.id, '--reveal'], config, timeoutMs);
+        } catch (error) {
+          const message = opMessage(error);
+          // Locked, signed out or waiting on approval: every other item would fail too.
+          if (/timed out/i.test(message) || signInHintFor(provider, message)) throw error;
+          const name = listed.title ? `"${listed.title}"` : listed.id;
+          // Keep what the last sync read, with no version so it is fetched again next time.
+          const hit = known[listed.id];
+          if (hit) kept[listed.id] = { version: '', item: hit.item };
+          onWarning?.(
+            `1Password ${label}: skipped item ${name}${hit ? ' (kept its secrets from the last sync)' : ''}: ${message}`
+          );
+          done++;
+          return;
+        }
+        const [item] = parseJsonObjects(text) as OpItem[];
         // Keep only what becomes a secret, so the cache holds no more than the vault already does.
         if (item) kept[listed.id] = { version: versionStamp(listed), item: { ...item, fields: keptFields(item, fields) } };
         done++;
@@ -194,7 +220,9 @@ export async function readVaults(
       const items = list.map((listed) => kept[listed.id]?.item).filter((item): item is OpItem => !!item);
       Object.assign(out, itemsToSecrets(items, vault.id, vault.fields, taken));
     } catch (error) {
-      throw new Error(`1Password vault ${label}: ${(error as Error).message} ${provider.signInHint}`);
+      const message = (error as Error).message;
+      const hint = signInHintFor(provider, message);
+      throw new Error(`1Password vault ${label}: ${message}${hint ? ` ${hint}` : ''}`);
     }
   }
   return out;

@@ -179,6 +179,8 @@ export interface Authenticator {
 export interface StepResult {
   step: string;
   count: number;
+  /** Things the step skipped without failing, e.g. a 1Password item op could not read. */
+  warnings?: string[];
 }
 
 /** How run_with_secrets hands a secret to a program. */

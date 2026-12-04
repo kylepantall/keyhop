@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { itemsToSecrets, opJson, parseJsonObjects, readVaults, type OpItem } from '../src/onepassword.ts';
 import { saveConfig } from '../src/config.ts';
 import { syncedSecrets, syncVault } from '../src/secrets.ts';
-import { planSteps } from '../src/sync.ts';
+import { collectSecrets, planSteps } from '../src/sync.ts';
+import { PROVIDERS, signInHintFor } from '../src/providers.ts';
 import { newStore, tempHome } from './support.ts';
 
 const unix = process.platform !== 'win32';
@@ -135,6 +136,92 @@ esac
     expect(out.LINKED_KEY_2).toBeDefined();
   });
 
+  async function opScript(body: string) {
+    const { p, cleanup } = await tempHome();
+    cleanups.push(cleanup);
+    const bin = join(p.dir, 'bin');
+    await mkdir(bin);
+    await writeFile(join(bin, 'op'), `#!/bin/sh\n${body}`);
+    await chmod(join(bin, 'op'), 0o755);
+    process.env.PATH = `${bin}:${originalPath}`;
+    return p;
+  }
+
+  test('an item op cannot read is skipped with a warning, not a failed sync', async () => {
+    await opScript(`case "$1 $2" in
+  "item list") echo '[{"id":"good","title":"Stripe"},{"id":"bad","title":"Deploy key (shared server)"}]' ;;
+  "item get")
+    case "$3" in
+      good) echo '{"id":"good","title":"Stripe","fields":[{"id":"k","type":"CONCEALED","label":"key","value":"sk_1"}]}' ;;
+      bad) echo '[ERROR] 2026/12/04 15:56:40 "private_key" isn'"'"'t a field in the "Deploy key (shared server)" item' >&2; exit 1 ;;
+    esac ;;
+  *) exit 1 ;;
+esac
+`);
+    const warnings: string[] = [];
+    const out = await readVaults(
+      { onePassword: { vaults: [{ id: 'v1', name: 'Private' }] } },
+      2000,
+      new Set(),
+      undefined,
+      undefined,
+      (m) => warnings.push(m)
+    );
+    expect(out.STRIPE_KEY?.value).toBe('sk_1');
+    expect(warnings).toEqual([
+      '1Password Private: skipped item "Deploy key (shared server)": "private_key" isn\'t a field in the "Deploy key (shared server)" item',
+    ]);
+  });
+
+  test('a skipped item keeps its secrets from the last sync and is fetched again next time', async () => {
+    const p = await opScript(`case "$1 $2" in
+  "item list") echo '[{"id":"a","title":"Alpha","version":2}]' ;;
+  "item get") if [ -f "$FAKE_OP_BROKEN" ]; then echo 'boom' >&2; exit 1; fi
+    echo '{"id":"a","title":"Alpha","fields":[{"id":"k","type":"CONCEALED","label":"key","value":"va"}]}' ;;
+  *) exit 1 ;;
+esac
+`);
+    const broken = join(p.dir, 'broken');
+    process.env.FAKE_OP_BROKEN = broken;
+    try {
+      const config = { onePassword: { vaults: [{ id: 'v1' }] } };
+      const first = { previous: {}, next: {} as import('../src/types.ts').SyncCache };
+      await readVaults(config, 2000, new Set(), undefined, first);
+      // Pretend the item changed since, and now op can't read it.
+      first.next.onePassword!.v1!.items.a!.version = '1@';
+      await writeFile(broken, '');
+      const warnings: string[] = [];
+      const second = { previous: first.next, next: {} as import('../src/types.ts').SyncCache };
+      const out = await readVaults(config, 2000, new Set(), undefined, second, (m) => warnings.push(m));
+      expect(out.ALPHA_KEY?.value).toBe('va');
+      expect(warnings[0]).toContain('kept its secrets from the last sync');
+      expect(second.next.onePassword!.v1!.items.a!.version).toBe('');
+    } finally {
+      delete process.env.FAKE_OP_BROKEN;
+    }
+  });
+
+  test('a sign-in failure still stops the sync and shows the unlock hint', async () => {
+    await opScript(`case "$1 $2" in
+  "item list") echo '[{"id":"a","title":"Alpha"}]' ;;
+  "item get") echo '[ERROR] 2026/12/04 15:56:40 You are not currently signed in. Please run op signin --help' >&2; exit 1 ;;
+  *) exit 1 ;;
+esac
+`);
+    const read = readVaults({ onePassword: { vaults: [{ id: 'v1' }] } }, 2000, new Set(), undefined, undefined, () => {});
+    await expect(read).rejects.toThrow(/not currently signed in.*Integrate with 1Password CLI/);
+  });
+
+  test('a vault error that is not about sign-in has no unlock hint', async () => {
+    await opScript(`echo '[ERROR] 2026/12/04 15:56:40 "Nope" isn'"'"'t a vault in this account' >&2; exit 1
+`);
+    const read = readVaults({ onePassword: { vaults: [{ id: 'v1' }] } }, 2000, new Set());
+    await expect(read).rejects.toThrow(/isn't a vault/);
+    await expect(readVaults({ onePassword: { vaults: [{ id: 'v1' }] } }, 2000, new Set())).rejects.not.toThrow(
+      /Integrate with 1Password CLI/
+    );
+  });
+
   test('a vault alone makes a 00-1password step', async () => {
     const { p, cleanup } = await tempHome();
     cleanups.push(cleanup);
@@ -262,4 +349,36 @@ esac
     await syncVault(store, undefined, { full: true });
     expect((await op.gets()).sort()).toEqual(['a', 'b']);
   });
+});
+
+describe('signInHintFor', () => {
+  const op = PROVIDERS.find((p) => p.id === '1password')!;
+  test('only for sign-in errors, not for a missing field', () => {
+    expect(signInHintFor(op, '"private_key" isn\'t a field in the "Deploy key" item')).toBe('');
+    expect(signInHintFor(op, 'You are not currently signed in.')).toBe(op.signInHint);
+    expect(signInHintFor(op, 'error initializing client: connecting to desktop app: read: connection reset')).toBe(op.signInHint);
+  });
+
+  test('ignores words inside a quoted item name', () => {
+    expect(signInHintFor(op, '"password" isn\'t a field in the "Google sign in (locked)" item')).toBe('');
+  });
+
+  test('tools without a pattern always get their hint', () => {
+    const bw = PROVIDERS.find((p) => p.id === 'bitwarden')!;
+    expect(signInHintFor(bw, 'Not found.')).toBe(bw.signInHint);
+  });
+});
+
+test('collectSecrets keeps step warnings, with secret values redacted', async () => {
+  const result = await collectSecrets([
+    {
+      name: '00-1password',
+      kind: 'tool',
+      async run(warn) {
+        warn?.('skipped "x": value sk_live_1 leaked');
+        return { STRIPE_KEY: { value: 'sk_live_1', origin: 'op://v/i/f' } };
+      },
+    },
+  ]);
+  expect(result.steps).toEqual([{ step: '00-1password', count: 1, warnings: ['skipped "x": value [REDACTED:STRIPE_KEY] leaked'] }]);
 });
