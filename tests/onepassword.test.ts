@@ -169,7 +169,7 @@ esac
     );
     expect(out.STRIPE_KEY?.value).toBe('sk_1');
     expect(warnings).toEqual([
-      '1Password Private: skipped item "Deploy key (shared server)": "private_key" isn\'t a field in the "Deploy key (shared server)" item',
+      '1Password Private: skipped item "Deploy key (shared server)" (kept the secrets it had): "private_key" isn\'t a field in the "Deploy key (shared server)" item',
     ]);
   });
 
@@ -194,7 +194,7 @@ esac
       const second = { previous: first.next, next: {} as import('../src/types.ts').SyncCache };
       const out = await readVaults(config, 2000, new Set(), undefined, second, (m) => warnings.push(m));
       expect(out.ALPHA_KEY?.value).toBe('va');
-      expect(warnings[0]).toContain('kept its secrets from the last sync');
+      expect(warnings[0]).toContain('kept the secrets it had');
       expect(second.next.onePassword!.v1!.items.a!.version).toBe('');
     } finally {
       delete process.env.FAKE_OP_BROKEN;
@@ -381,4 +381,49 @@ test('collectSecrets keeps step warnings, with secret values redacted', async ()
     },
   ]);
   expect(result.steps).toEqual([{ step: '00-1password', count: 1, warnings: ['skipped "x": value [REDACTED:STRIPE_KEY] leaked'] }]);
+  expect(result.keepOrigins).toEqual([]);
+});
+
+describe.if(unix)('syncVault with an unreadable item', () => {
+  const originalPath = process.env.PATH;
+  afterEach(() => {
+    process.env.PATH = originalPath;
+    delete process.env.FAKE_OP_BROKEN;
+  });
+
+  test('keeps the vault secrets of an item op cannot read, even with no cache', async () => {
+    const { p, cleanup } = await tempHome();
+    try {
+      const bin = join(p.dir, 'bin');
+      await mkdir(bin);
+      const broken = join(p.dir, 'broken');
+      process.env.FAKE_OP_BROKEN = broken;
+      await writeFile(
+        join(bin, 'op'),
+        `#!/bin/sh
+case "$1 $2" in
+  "item list") echo '[{"id":"a","title":"Alpha"},{"id":"s","title":"Server key"}]' ;;
+  "item get")
+    if [ "$3" = s ] && [ -f "$FAKE_OP_BROKEN" ]; then echo 'invalid PEM private key passed in' >&2; exit 1; fi
+    echo "{\\"id\\":\\"$3\\",\\"title\\":\\"T$3\\",\\"fields\\":[{\\"id\\":\\"k\\",\\"type\\":\\"CONCEALED\\",\\"label\\":\\"key\\",\\"value\\":\\"v$3\\"}]}" ;;
+  *) exit 1 ;;
+esac
+`
+      );
+      await chmod(join(bin, 'op'), 0o755);
+      process.env.PATH = `${bin}:${originalPath}`;
+      await saveConfig(p, { onePassword: { vaults: [{ id: 'v1' }] } });
+      const store = await newStore(p);
+      await syncVault(store);
+      expect(syncedSecrets(await store.read()).TS_KEY).toBe('vs');
+
+      await writeFile(broken, '');
+      const result = await syncVault(store, undefined, { full: true });
+      expect(result.removed).toEqual([]);
+      expect(syncedSecrets(await store.read()).TS_KEY).toBe('vs');
+      expect(result.steps[0]!.warnings?.[0]).toContain('"Server key"');
+    } finally {
+      await cleanup();
+    }
+  });
 });

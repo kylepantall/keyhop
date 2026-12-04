@@ -45,6 +45,13 @@ export async function syncVault(
   const spoofing = Object.values(collected.values).find((entry) => isClientSource(entry.source));
   if (spoofing) throw new Error(`Sync step ${spoofing.source} has a name reserved for suite clients; rename it.`);
   return store.update('unlock', (vault) => {
+    // A 1Password item op couldn't read this time keeps the secrets the vault
+    // already has from it (matched by origin), unless a step produced that name.
+    for (const [name, entry] of Object.entries(vault.secrets)) {
+      if (collected.values[name] || isClientSource(entry.source)) continue;
+      const keep = collected.keepOrigins.find(({ prefix }) => entry.origin.startsWith(prefix));
+      if (keep) collected.values[name] = { value: entry.value, origin: entry.origin, source: entry.source };
+    }
     // Suite clients write their own entries (keyhop client put); sync never replaces or removes them.
     const clientOwned = Object.entries(vault.secrets).filter(([, entry]) => isClientSource(entry.source));
     const owned = new Set(clientOwned.map(([name]) => name));
