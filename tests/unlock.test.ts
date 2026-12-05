@@ -425,8 +425,9 @@ describe('keyhop unlock (a real unlock agent in the background)', () => {
       expect(cancelled.stderr).toContain('nothing was unlocked');
       for (const args of [['unlock', '48h'], ['unlock'], ['unlock', '30m', '--name', 'bad\nname'], ['unlock', '30m', '--forever']])
         expect((await keyhop(home.p.dir, args)).code).toBe(1);
-      const sudo = await keyhop(home.p.dir, ['unlock', '30m'], { SUDO_UID: '501' });
-      if (process.getuid?.() === 0) expect(sudo.stderr).toContain('--sudo');
+      // Only root can check that sudo keyhop unlock is refused; as anyone else SUDO_UID means nothing.
+      if (process.getuid?.() === 0)
+        expect((await keyhop(home.p.dir, ['unlock', '30m'], { SUDO_UID: '501' })).stderr).toContain('--sudo');
       expect((await keyhop(home.p.dir, ['unlock', '--status'])).stdout).toContain('No timed unlock');
       expect(existsSync(allTokenPath(home.p))).toBe(false);
     } finally {
