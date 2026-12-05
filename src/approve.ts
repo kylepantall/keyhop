@@ -59,6 +59,15 @@ export interface Prompt {
   noScript?: string;
   footer: string;
   buttons: 'grant' | 'once';
+  /** A picker the user can change before allowing, e.g. how long a timed unlock lasts. */
+  choices?: { label: string; options: PromptChoice[] };
+}
+
+export interface PromptChoice {
+  label: string;
+  /** What the helper prints when this option is picked: letters, digits, `.`, `_` and `-` only. */
+  value: string;
+  selected?: boolean;
 }
 
 const DELIVERY_LABEL: Record<Delivery, string> = {
@@ -234,6 +243,11 @@ export function encodePrompt(prompt: Prompt): string {
   for (const warning of prompt.warnings) lines.push(['warning', b64(warning)]);
   for (const [name, how] of prompt.secrets) lines.push(['secret', b64(name), b64(how)]);
   if (prompt.noScript) lines.push(['noscript', b64(prompt.noScript)]);
+  if (prompt.choices) {
+    lines.push(['choicelabel', b64(prompt.choices.label)]);
+    for (const choice of prompt.choices.options)
+      lines.push(['choice', b64(choice.label), b64(choice.value), choice.selected ? '1' : '0']);
+  }
   if (prompt.plan) lines.push(['token', 'plain', b64(prompt.plan)]);
   if (prompt.script) {
     lines.push(['scriptlabel', b64(prompt.script.label)]);
@@ -310,6 +324,34 @@ async function askPlan(helper: string, prompt?: Prompt): Promise<Decision> {
   // An older helper cannot display a plan. Never fall back to a partial prompt.
   const result = await runProcess(helper, ['ask-plan'], { input: encodePrompt(prompt), timeoutMs: PROMPT_ANSWER_MS });
   return result.code === 0 && result.stdout.trim() === 'once' ? 'once' : 'deny';
+}
+
+/** The picked option's value, or null when the user denied. */
+export type ChoiceDialog = (prompt: Prompt & { choices: NonNullable<Prompt['choices']> }) => Promise<string | null>;
+
+/**
+ * A Deny / Allow dialog with a picker (how long a timed unlock lasts). The
+ * helper prints `once`, then the picked value on a second line. A helper built
+ * before pickers existed shows the dialog without one and prints only `once`,
+ * which means the option that was marked selected.
+ */
+export function platformChoiceDialog(): ChoiceDialog | null {
+  const helper = process.platform === 'darwin' ? macHelperPath : process.platform === 'win32' ? windowsHelperPath : null;
+  if (!helper) return null;
+  return async (prompt) => {
+    if (!existsSync(helper)) throw new Error('The native helper is missing. Rerun the installer, or in a checkout run: bun run build:helper');
+    const args = process.platform === 'darwin' ? ['ask'] : ['ask', '--once', '--prompt'];
+    const result = await runProcess(helper, args, { input: encodePrompt(prompt), timeoutMs: PROMPT_ANSWER_MS });
+    const [answer, picked] = result.stdout.trim().split(/\r?\n/);
+    if (result.code !== 0 || answer !== 'once') return null;
+    return pickedChoice(prompt.choices.options, picked);
+  };
+}
+
+/** Only a value keyhop offered counts; anything else is the option that was selected. */
+export function pickedChoice(options: PromptChoice[], picked: string | undefined): string | null {
+  const chosen = options.find((option) => option.value === picked?.trim()) ?? options.find((option) => option.selected);
+  return chosen?.value ?? null;
 }
 
 /** Shows an access request in `dialog`: the rich layout where the helper has one, text otherwise. */

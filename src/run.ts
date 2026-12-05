@@ -273,6 +273,8 @@ async function execute(
   const all = syncedSecrets(vault);
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const name of Object.keys(all)) delete env[name];
+  // A program never needs the caller's timed-unlock token.
+  delete env.KEYHOP_TOKEN;
   for (const name of request.secrets ?? []) env[name] = all[name];
 
   // {{file:NAME}}: macOS/Linux pass an inherited pipe (/dev/fd/3 …) no other

@@ -1,10 +1,12 @@
 // keyhop-auth: Touch ID-gated key agreement with a Secure Enclave key.
 //
 //   keyhop-auth create [--biometry-only]   -> {"seKey": b64, "peer": b64}
-//   keyhop-auth derive <unlock|change|grant|bypass>     stdin {"seKey", "peer"} -> b64 secret
+//   keyhop-auth derive <unlock|change|grant|bypass|session|sudo>   stdin {"seKey", "peer"} -> b64 secret
 //   keyhop-auth ask                         stdin: prompt lines -> deny | once | always
 //                                           (the access dialog: who is asking and why, the
 //                                           secrets, and the script it will run, highlighted)
+//                                           With `choice` lines it shows a picker and prints the
+//                                           picked value on a second line (a timed unlock's length).
 //
 // The Secure Enclave key never leaves this Mac's Secure Enclave; seKey is an
 // opaque blob only that Secure Enclave can use. derive agrees it with a
@@ -42,6 +44,8 @@ func reason(for action: String) -> String {
   case "change": return "change which tools may use your keyhop secrets"
   case "grant": return "let Claude run the command you just approved with your keyhop secrets"
   case "bypass": return "run the shell or interpreter you just approved, once, with your keyhop secrets"
+  case "session": return "start the timed keyhop unlock you just approved"
+  case "sudo": return "store a copy of your keyhop vault key that sudo can read"
   default: fail("Unknown action: \(action)")
   }
 }
@@ -93,6 +97,8 @@ struct Prompt {
   var tokens: [(String, String)] = []
   var footer = ""
   var buttons = "once"
+  var choiceLabel: String?
+  var choices: [(label: String, value: String, selected: Bool)] = []
 }
 
 func readPrompt() -> Prompt {
@@ -115,6 +121,13 @@ func readPrompt() -> Prompt {
     case "noscript": prompt.noScript = value(1)
     case "scriptlabel": prompt.scriptLabel = value(1)
     case "token": prompt.tokens.append((fields.count > 1 ? fields[1] : "plain", value(2)))
+    case "choicelabel": prompt.choiceLabel = value(1)
+    case "choice":
+      // Only plain values are printed back, so a pick can never add a line of its own.
+      let picked = value(2)
+      if !picked.isEmpty, picked.range(of: "^[A-Za-z0-9._-]+$", options: .regularExpression) != nil {
+        prompt.choices.append((value(1), picked, fields.count > 3 && fields[3] == "1"))
+      }
     case "footer": prompt.footer = value(1)
     case "buttons": prompt.buttons = fields.count > 1 && fields[1] == "grant" ? "grant" : "once"
     default: break
@@ -162,6 +175,8 @@ final class AskController: NSObject, NSWindowDelegate {
   private let stack = NSStackView()
   private var sections: [(button: NSButton, content: NSView, title: String)] = []
   private var allowButtons: [NSButton] = []
+  private var picker: NSPopUpButton?
+  private var choiceValues: [String] = []
   private let width: CGFloat = 620
 
   init(_ prompt: Prompt, plan: Bool) {
@@ -195,8 +210,28 @@ final class AskController: NSObject, NSWindowDelegate {
     }
     stack.addArrangedSubview(details)
 
+    if !prompt.choices.isEmpty {
+      let row = NSStackView()
+      row.orientation = .horizontal
+      row.spacing = 8
+      let title = NSTextField(labelWithString: prompt.choiceLabel ?? "Choose")
+      title.font = .systemFont(ofSize: 13, weight: .medium)
+      row.addArrangedSubview(title)
+      let popup = NSPopUpButton(frame: .zero, pullsDown: false)
+      for (index, choice) in prompt.choices.enumerated() {
+        popup.menu?.addItem(NSMenuItem(title: choice.label, action: nil, keyEquivalent: ""))
+        if choice.selected { popup.selectItem(at: index) }
+      }
+      row.addArrangedSubview(popup)
+      stack.addArrangedSubview(row)
+      picker = popup
+      choiceValues = prompt.choices.map { $0.value }
+    }
+
     if plan {
       stack.addArrangedSubview(scriptView(prompt.tokens, height: 260))
+    } else if prompt.secrets.isEmpty {
+      if let noScript = prompt.noScript { stack.addArrangedSubview(label("⚠️  " + noScript)) }
     } else {
       let secrets = NSStackView()
       secrets.orientation = .vertical
@@ -351,6 +386,13 @@ final class AskController: NSObject, NSWindowDelegate {
   func windowWillClose(_ notification: Notification) { finish("deny") }
 
   func enableAllow() { allowButtons.forEach { $0.isEnabled = true } }
+
+  /// The picker's value when the user allowed; nil without a picker or on deny.
+  var picked: String? {
+    guard answer != "deny", let popup = picker else { return nil }
+    let index = popup.indexOfSelectedItem
+    return index >= 0 && index < choiceValues.count ? choiceValues[index] : nil
+  }
 }
 
 /// Deny is the default and the cancel action; closing, Escape or 3 minutes without an answer denies.
@@ -370,12 +412,13 @@ func ask(_ prompt: Prompt, plan: Bool = false) -> String {
   app.runModal(for: controller.panel)
   enable.invalidate()
   giveUp.invalidate()
+  if let picked = controller.picked { return controller.answer + "\n" + picked }
   return controller.answer
 }
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 guard let command = arguments.first else {
-  fail("Usage: keyhop-auth create [--biometry-only] | derive <unlock|change|grant|bypass> | ask")
+  fail("Usage: keyhop-auth create [--biometry-only] | derive <unlock|change|grant|bypass|session|sudo> | ask")
 }
 
 switch command {

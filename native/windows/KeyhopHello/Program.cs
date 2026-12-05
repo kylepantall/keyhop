@@ -7,6 +7,8 @@
 //   keyhop-hello ask [--once]               $KEYHOP_ASK_MESSAGE -> deny | once | always
 //                                           (--once: only Deny / Allow)
 //   keyhop-hello ask [--once] --prompt      stdin: prompt lines -> deny | once | always
+//                                           (with `choice` lines: a picker, whose value is
+//                                           printed on a second line; a timed unlock's length)
 //                                           (who is asking and why, the secrets, and the
 //                                           script it will run, highlighted)
 //   keyhop-hello pipe <name>                stdin: b64 value, then the reader's pid -> "ready";
@@ -70,8 +72,8 @@ namespace Keyhop
                         Console.WriteLine(Create(Array.IndexOf(args, "--replace") >= 0));
                         return 0;
                     case "derive":
-                        if (args.Length < 2 || !Regex.IsMatch(args[1], "^(unlock|change|grant|bypass)$"))
-                            throw new ExitException("Usage: keyhop-hello derive <unlock|change|grant|bypass>");
+                        if (args.Length < 2 || !Regex.IsMatch(args[1], "^(unlock|change|grant|bypass|session)$"))
+                            throw new ExitException("Usage: keyhop-hello derive <unlock|change|grant|bypass|session>");
                         RequireHello();
                         Console.WriteLine(Derive(Console.In.ReadToEnd()));
                         return 0;
@@ -94,7 +96,7 @@ namespace Keyhop
                         ServePipe(args[1]);
                         return 0;
                     default:
-                        throw new ExitException("Usage: keyhop-hello probe | selftest | create [--replace] | derive <unlock|change|grant|bypass> | protect-auto-key | unprotect-auto-key | ask [--once] [--prompt] | ask-plan | pipe <name>");
+                        throw new ExitException("Usage: keyhop-hello probe | selftest | create [--replace] | derive <unlock|change|grant|bypass|session> | protect-auto-key | unprotect-auto-key | ask [--once] [--prompt] | ask-plan | pipe <name>");
                 }
             }
             catch (ExitException error)
@@ -317,7 +319,8 @@ namespace Keyhop
         private sealed class PromptData
         {
             public string Title = "keyhop", Headline = "", Message = "", Footer = "", Buttons = "once";
-            public string? Reason, NoScript, ScriptLabel;
+            public string? Reason, NoScript, ScriptLabel, ChoiceLabel;
+            public readonly List<(string Label, string Value, bool Selected)> Choices = new List<(string, string, bool)>();
             public readonly List<(string, string)> Details = new List<(string, string)>();
             public readonly List<(string, string)> Secrets = new List<(string, string)>();
             public readonly List<(string, string)> Tokens = new List<(string, string)>();
@@ -348,6 +351,11 @@ namespace Keyhop
                     case "noscript": prompt.NoScript = V(1); break;
                     case "scriptlabel": prompt.ScriptLabel = V(1); break;
                     case "token": prompt.Tokens.Add((f.Length > 1 ? f[1] : "plain", V(2))); break;
+                    case "choicelabel": prompt.ChoiceLabel = V(1); break;
+                    case "choice":
+                        // Only plain values are printed back, so a pick can never add a line of its own.
+                        if (Regex.IsMatch(V(2), "^[A-Za-z0-9._-]+$")) prompt.Choices.Add((V(1), V(2), f.Length > 3 && f[3] == "1"));
+                        break;
                     case "footer": prompt.Footer = V(1); break;
                     case "buttons": prompt.Buttons = f.Length > 1 && f[1] == "grant" ? "grant" : "once"; break;
                 }
@@ -397,6 +405,7 @@ namespace Keyhop
             Application.EnableVisualStyles();
             const int width = 620;
             var choice = "deny";
+            string? picked = null;
             using (var form = new Form
             {
                 Text = prompt.Title,
@@ -443,7 +452,19 @@ namespace Keyhop
                     layout.Controls.Add(content);
                 }
 
-                if (!plan)
+                ComboBox? picker = null;
+                if (prompt.Choices.Count > 0)
+                {
+                    var row = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(0, 0, 0, 8) };
+                    row.Controls.Add(new Label { Text = prompt.ChoiceLabel ?? "Choose", AutoSize = true, UseMnemonic = false, Font = baseFont, Margin = new Padding(0, 6, 8, 0) });
+                    picker = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 340, Font = baseFont };
+                    foreach (var option in prompt.Choices) picker.Items.Add(option.Label);
+                    picker.SelectedIndex = Math.Max(prompt.Choices.FindIndex(option => option.Selected), 0);
+                    row.Controls.Add(picker);
+                    layout.Controls.Add(row);
+                }
+
+                if (!plan && prompt.Secrets.Count > 0)
                 {
                     var secrets = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Margin = new Padding(14, 0, 0, 6) };
                     var mono = new Font("Consolas", 9.5f, FontStyle.Bold);
@@ -494,7 +515,12 @@ namespace Keyhop
                 foreach (var (label, value) in choices)
                 {
                     var button = new Button { Text = label, AutoSize = true, MinimumSize = new Size(90, 0) };
-                    button.Click += (_, _) => { choice = value; form.Close(); };
+                    button.Click += (_, _) =>
+                    {
+                        choice = value;
+                        if (value != "deny" && picker != null && picker.SelectedIndex >= 0) picked = prompt.Choices[picker.SelectedIndex].Value;
+                        form.Close();
+                    };
                     buttons.Controls.Add(button);
                     if (value == "deny") { deny = button; form.AcceptButton = button; form.CancelButton = button; }
                     else { button.Enabled = false; allow.Add(button); }
@@ -516,7 +542,7 @@ namespace Keyhop
                     form.ShowDialog();
                 }
             }
-            return choice;
+            return choice != "deny" && picked != null ? choice + "\n" + picked : choice;
         }
 
         /// <summary>Deny is the default and the cancel button; closing or 2 minutes without an answer denies.</summary>

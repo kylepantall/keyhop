@@ -14,7 +14,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { Decision, Dialog } from './approve.ts';
+import type { ChoiceDialog, Decision, Dialog } from './approve.ts';
 import { appRoot, compiled } from './paths.ts';
 import type { Authenticator, KeyFile } from './types.ts';
 
@@ -56,5 +56,16 @@ export function testDialog(): Dialog {
   return async () => {
     const answer = process.env.KEYHOP_TEST_DIALOG;
     return answer === 'once' || answer === 'always' ? (answer as Decision) : 'deny';
+  };
+}
+
+/** Answers a picker dialog: allowed with KEYHOP_TEST_DIALOG once or always, picking KEYHOP_TEST_CHOICE if it was offered. */
+export function testChoiceDialog(): ChoiceDialog {
+  return async (prompt) => {
+    const answer = process.env.KEYHOP_TEST_DIALOG;
+    if (answer !== 'once' && answer !== 'always') return null;
+    const { options } = prompt.choices;
+    const chosen = options.find((option) => option.value === process.env.KEYHOP_TEST_CHOICE) ?? options.find((option) => option.selected);
+    return chosen?.value ?? null;
   };
 }

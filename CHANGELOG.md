@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Timed unlocks: `keyhop unlock 30m`, `6h`, `12h` or any length up to 24 hours (`45m`, `1h30m`) keeps the vault unlocked without Touch ID / Windows Hello on every command. A dialog says what the unlock allows and when it ends, with a picker to change the length, then Touch ID or Windows Hello starts it.
+- `keyhop unlock 6h` prints a token for one agent (`KEYHOP_TOKEN`, used by `keyhop run`, `keyhop list` and `keyhop serve`). `keyhop unlock 12h --all` unlocks for every keyhop command and MCP server running as you, with no token.
+- The vault key stays in the memory of a background unlock agent and is never given to the caller. A token can list names and run allowed programs; anything not allowed yet, bypasses and rule changes still ask.
+- `keyhop unlock --status` shows what is running, and `keyhop lock [ID]` ends it. The MCP `lock_vault` tool also ends the timed unlock it was using.
+- macOS, opt-in: `keyhop unlock --enable-sudo` stores a root-only copy of the vault key, so `keyhop unlock 12h --sudo` starts an unlock with your sudo password instead of Touch ID. `--disable-sudo` deletes it.
+- Touch ID / Windows Hello helpers gain `session` and `sudo` prompts and a picker in the `ask` dialog. The helper is rebuilt by the installer and `keyhop update`.
+
 ## 0.10.1
 
 - A 1Password item that `op` can't read no longer stops `keyhop sync`. The item is skipped with a warning that names it, keeps the secrets the last sync read from it, and is tried again next sync. One example is an SSH Key item without its private key field.

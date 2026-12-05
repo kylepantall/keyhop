@@ -47,6 +47,8 @@ export interface Paths {
   syncDir: string;
   /** Non-secret copy of the suite client pins, checked before any prompt. */
   clients: string;
+  /** Timed unlocks (`keyhop unlock`): one record and socket per running unlock agent. */
+  unlockDir: string;
 }
 
 export function paths(dir = dataDir()): Paths {
@@ -57,6 +59,7 @@ export function paths(dir = dataDir()): Paths {
     vault: join(dir, 'vault.enc'),
     syncDir: join(dir, 'sync.d'),
     clients: join(dir, 'clients.json'),
+    unlockDir: join(dir, 'unlock'),
   };
 }
 
