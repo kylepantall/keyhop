@@ -159,8 +159,12 @@ export interface SyncCacheState {
   next: SyncCache;
 }
 
-/** `grant`: confirms an access request the user just approved in keyhop's dialog. */
-export type AuthAction = 'unlock' | 'change' | 'grant' | 'bypass';
+/**
+ * `grant`: confirms an access request the user just approved in keyhop's dialog.
+ * `session`: starts the timed unlock the user just approved (`keyhop unlock`).
+ * `sudo`: stores the root-only key copy that `keyhop unlock --sudo` reads.
+ */
+export type AuthAction = 'unlock' | 'change' | 'grant' | 'bypass' | 'session' | 'sudo';
 
 export interface VaultSetupOptions {
   biometryOnly: boolean;

@@ -7,13 +7,17 @@ import { assertName, loadConfig, saveConfig } from './config.ts';
 import { runDoctor } from './doctor.ts';
 import { paths } from './paths.ts';
 import { providerFor } from './providers.ts';
-import { runWithSecrets } from './run.ts';
-import { changeAllowed, resolveAllowed, summarize, syncVault } from './secrets.ts';
+import { resolveExecutable } from './policy.ts';
+import { runWithSecrets, workingDirectory, type RunRequest } from './run.ts';
+import { changeAllowed, resolveAllowed, summarize, syncVault, type SecretSummary } from './secrets.ts';
 import { serve } from './server.ts';
 import { runSetup } from './setup.ts';
 import { VaultStore } from './store.ts';
 import { testDialog, testSeamEnabled } from './testauth.ts';
 import { DELIVERIES, type Delivery } from './types.ts';
+import { ENDED_NOTICE, listThroughUnlock, runThroughUnlock } from './unlock.ts';
+import { runUnlockAgent } from './unlock-agent.ts';
+import { runLock, runUnlock } from './unlock-cli.ts';
 import { runUpdateCommand } from './update.ts';
 import { systemInspector } from './verify.ts';
 import { VERSION } from './version.ts';
@@ -49,6 +53,14 @@ Usage: keyhop <command>
   client list [--json]          Show suite clients
   client remove NAME            Unpin a suite client (its secrets stay)
   client get | put              For suite clients: JSON on stdin, JSON on stdout
+  unlock [30m|6h|12h|DURATION] [--all] [--name LABEL] [--sudo]
+                                Keep the vault unlocked for a while, after a dialog and Touch ID /
+                                Windows Hello. Prints a token for one agent to use as KEYHOP_TOKEN.
+                                --all: no token; every keyhop command and MCP server running as you
+                                --sudo: your sudo password instead of Touch ID (macOS; switch it on
+                                once with keyhop unlock --enable-sudo, off with --disable-sudo)
+  unlock --status [--json]      Show timed unlocks and when they end
+  lock [ID]                     End every timed unlock now, or one
   doctor [--json]               Check authentication, vault, tools, scripts and Claude Code
   update [--check] [--ref R]    Install the latest version from GitHub
   serve                         Run the MCP server (stdio); Claude Code starts this
@@ -100,6 +112,18 @@ async function main(argv: string[]): Promise<number> {
       return -1;
     case 'setup':
       return runSetup(store(), args);
+    case 'unlock':
+      return runUnlock(args);
+    case 'lock':
+      return runLock(args);
+    case 'unlock-agent':
+      // Started by keyhop unlock, which reads this one line; nothing else is ever printed.
+      try {
+        return await runUnlockAgent();
+      } catch (error) {
+        process.stdout.write(`error: ${(error as Error).message}\n`);
+        return 1;
+      }
     case 'doctor':
       return runDoctor(paths(), args);
     case 'update':
@@ -145,7 +169,9 @@ async function main(argv: string[]): Promise<number> {
       return 0;
     }
     case 'list': {
-      const { syncedAt, secrets } = await summarize(store());
+      const unlocked = await listThroughUnlock<{ syncedAt: string | null; secrets: SecretSummary[] }>(paths());
+      if (!unlocked.used && unlocked.ended === 'env') console.error(ENDED_NOTICE);
+      const { syncedAt, secrets } = unlocked.used ? unlocked.result : await summarize(store());
       console.log(`Last sync: ${syncedAt ?? 'never'}`);
       for (const s of secrets)
         console.log(
@@ -214,21 +240,23 @@ async function main(argv: string[]): Promise<number> {
       const reason = option(flags, '--reason');
       if (!program || flags.length) throw new Error(`Usage: keyhop run [--bypass] [--secrets A,B] [--stdin NAME] [--reason TEXT] [--timeout S] -- COMMAND ARGS...${flags.length ? ` (unknown: ${flags.join(' ')})` : ''}`);
       if (timeout && !/^\d+$/.test(timeout)) throw new Error('--timeout needs a number of seconds.');
-      const dialog = testSeamEnabled() ? testDialog() : platformDialog();
+      const request: RunRequest = {
+        command: program,
+        args: programArgs,
+        secrets: secrets ? secrets.split(',').map((name) => name.trim()) : [],
+        stdin,
+        timeoutSeconds: timeout ? Number(timeout) : undefined,
+        bypassGuard: bypass,
+        reason,
+      };
+      // With a timed unlock, the unlock agent runs it: same allowlist and dialogs, no unlock prompt.
+      const unlocked = await runThroughUnlock(paths(), { ...request, command: resolveExecutable(program), cwd: workingDirectory() });
+      if (!unlocked.used && unlocked.ended === 'env') console.error(ENDED_NOTICE);
+      const dialog = unlocked.used ? null : testSeamEnabled() ? testDialog() : platformDialog();
       const gate = dialog ? new AccessGate(approverFor(dialog)) : undefined;
-      const result = await runWithSecrets(
-        store(),
-        {
-          command: program,
-          args: programArgs,
-          secrets: secrets ? secrets.split(',').map((name) => name.trim()) : [],
-          stdin,
-          timeoutSeconds: timeout ? Number(timeout) : undefined,
-          bypassGuard: bypass,
-          reason,
-        },
-        { gate, client: clientLabel(undefined) }
-      );
+      const result = unlocked.used
+        ? unlocked.result
+        : await runWithSecrets(store(), request, { gate, client: clientLabel(undefined) });
       // Redacted like run_with_secrets, since Claude may be the one reading this terminal.
       process.stdout.write(result.stdout);
       process.stderr.write(result.stderr);

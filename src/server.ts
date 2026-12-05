@@ -5,11 +5,13 @@ import { AccessGate, approverFor, clientLabel, platformDialog, type Dialog } fro
 import { loadConfig, unlockMs } from './config.ts';
 import { platformAuthenticator } from './auth.ts';
 import { paths } from './paths.ts';
-import { runWithSecrets } from './run.ts';
+import { runWithSecrets, workingDirectory } from './run.ts';
+import { resolveExecutable } from './policy.ts';
 import { summarize, syncVault } from './secrets.ts';
 import { PlanSession, SessionInput } from './session.ts';
 import { VaultStore } from './store.ts';
 import { testDialog, testSeamEnabled } from './testauth.ts';
+import { endUnlocks, findAccess, listThroughUnlock, runThroughUnlock } from './unlock.ts';
 import { VERSION } from './version.ts';
 
 type ToolResult = { content: { type: 'text'; text: string }[]; isError?: boolean };
@@ -91,7 +93,12 @@ export function createServer(store: VaultStore, gate?: AccessGate, dialog?: Dial
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
-    () => respond(() => summarize(store))
+    // A timed unlock (keyhop unlock) answers without an unlock prompt; otherwise this server's own unlock does.
+    () =>
+      respond(async () => {
+        const unlocked = await listThroughUnlock(store.paths);
+        return unlocked.used ? unlocked.result : summarize(store);
+      })
   );
 
   server.registerTool(
@@ -139,7 +146,16 @@ export function createServer(store: VaultStore, gate?: AccessGate, dialog?: Dial
       annotations: { destructiveHint: true, openWorldHint: true },
     },
     // The client names itself when it connects; the dialog says who is asking.
-    (input) => respond(() => runWithSecrets(store, input, { gate, client: clientLabel(server.server.getClientVersion()?.name ?? '') }))
+    (input) =>
+      respond(async () => {
+        const name = server.server.getClientVersion()?.name ?? '';
+        const unlocked = await runThroughUnlock(
+          store.paths,
+          { ...input, command: resolveExecutable(input.command), cwd: workingDirectory(input.cwd) },
+          name
+        );
+        return unlocked.used ? unlocked.result : runWithSecrets(store, input, { gate, client: clientLabel(name) });
+      })
   );
 
   server.registerTool(
@@ -158,14 +174,17 @@ export function createServer(store: VaultStore, gate?: AccessGate, dialog?: Dial
     'lock_vault',
     {
       title: 'Lock vault',
-      description: 'Forgets the unlocked vault key and closes any plan session on this connection.',
+      description: 'Forgets the unlocked vault key, closes any plan session on this connection, and ends the timed unlock it was using.',
       inputSchema: {},
     },
     () =>
       respond(async () => {
         session?.revoke();
         store.lock();
-        return { locked: true };
+        // Also ends the timed unlock this server was using, if any (its token's, or the all-agents one).
+        const access = await findAccess(store.paths).catch(() => undefined);
+        const ended = access ? await endUnlocks(store.paths, access.id) : [];
+        return { locked: true, ...(ended.length ? { timedUnlockEnded: true } : {}) };
       })
   );
 

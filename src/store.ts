@@ -24,6 +24,7 @@ export class VaultStore {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private promptedAt = 0;
   private queue: Promise<unknown> = Promise.resolve();
+  private retired = false;
 
   constructor(
     readonly paths: Paths,
@@ -110,6 +111,49 @@ export class VaultStore {
     });
   }
 
+  /**
+   * Prompts, then hands back a copy of the vault key for a timed unlock
+   * (`keyhop unlock`). The caller passes it to the unlock agent and wipes it.
+   */
+  exportKey(action: AuthAction): Promise<Buffer> {
+    return this.exclusive(async () => {
+      if (!this.initialized) throw new Error('No vault yet. Run: keyhop setup');
+      const key = await readKeyFile(this.paths.key);
+      const kek = deriveKek(await this.auth.derive(key, action), Buffer.from(key.salt, 'base64'));
+      try {
+        decryptVault(await readFile(this.paths.vault, 'utf8'), kek);
+      } catch (error) {
+        kek.fill(0);
+        throw error;
+      }
+      return kek;
+    });
+  }
+
+  /**
+   * Starts unlocked with the key of an approved timed unlock. It never counts
+   * as a recent prompt, so a rule change still asks the user in person.
+   */
+  adopt(kek: Buffer): Promise<void> {
+    return this.exclusive(async () => {
+      if (!this.initialized) throw new Error('No vault yet. Run: keyhop setup');
+      if (kek.length !== 32) throw new Error('Invalid vault key.');
+      decryptVault(await readFile(this.paths.vault, 'utf8'), kek);
+      this.remember(Buffer.from(kek));
+      this.promptedAt = 0;
+    });
+  }
+
+  /**
+   * Locks for good: no later call may unlock again. The unlock agent retires
+   * its store when the timed unlock ends, so a command still finishing there
+   * can't bring up a prompt of its own.
+   */
+  retire(): void {
+    this.retired = true;
+    this.lock();
+  }
+
   lock(): void {
     this.kek?.fill(0);
     this.kek = null;
@@ -117,7 +161,11 @@ export class VaultStore {
   }
 
   private exclusive<T>(work: () => Promise<T>): Promise<T> {
-    const run = this.queue.then(work, work);
+    const guarded = async () => {
+      if (this.retired) throw new Error('The timed unlock has ended.');
+      return work();
+    };
+    const run = this.queue.then(guarded, guarded);
     this.queue = run.catch(() => undefined);
     return run;
   }
@@ -145,6 +193,10 @@ export class VaultStore {
 
   private remember(kek: Buffer): void {
     this.lock();
+    if (this.retired) {
+      kek.fill(0);
+      throw new Error('The timed unlock has ended.');
+    }
     this.kek = kek;
     this.promptedAt = Date.now();
     if (this.ttlMs > 0) {

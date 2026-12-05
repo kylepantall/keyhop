@@ -69,11 +69,49 @@ Allowlisted commands can run headlessly. New access grants, script bypasses, sui
 | `keyhop allow NAME gh` / `deny NAME gh` | Change which commands get a secret (prompts) |
 | `keyhop run [--bypass] [--reason TEXT] --secrets NAME -- COMMAND …` | Run a command with secrets from your terminal; `--bypass` lets a shell or interpreter through for that one run |
 | `keyhop remove NAME` | Unlink and delete a secret |
+| `keyhop unlock [30m\|6h\|12h\|DURATION] [--all] [--name LABEL] [--sudo]` | Keep the vault unlocked for a while: a token for one agent, or `--all` for every agent |
+| `keyhop unlock --status` / `keyhop lock [ID]` | Show timed unlocks and when they end / end them now |
 | `keyhop client add NAME --runtime P --entry P --root DIR [--prefix X_]` | Pin a suite client after dialog approval |
 | `keyhop client list [--json]` / `client remove NAME` | Show or unpin suite clients |
 | `keyhop client get` / `client put` | For suite clients: JSON on stdin, JSON on stdout |
 | `keyhop doctor` | Check biometrics, vault, tools, scripts and Claude Code |
 | `keyhop update [--check]` | Install the latest version from GitHub |
+
+## Timed unlocks
+
+For a long agent run, unlock the vault once for a set time and skip Touch ID or Windows Hello on every command until it ends.
+
+```sh
+keyhop unlock 6h            # a token for one agent
+keyhop unlock 12h --all     # every agent, no token
+keyhop unlock               # in a terminal: pick 30 minutes, 6 hours, 12 hours or another length
+keyhop unlock --status      # what is running and when it ends
+keyhop lock                 # end them all now
+```
+
+Any length from one minute to 24 hours works: `45m`, `2h`, `1h30m`. keyhop shows a dialog saying what the unlock allows and when it ends, with a picker to change the length before you allow it. Allow, confirm with Touch ID or Windows Hello, and the unlock starts.
+
+| | |
+|---|---|
+| One agent | `keyhop unlock 6h` prints a token, once. Give it to the agent as `KEYHOP_TOKEN`, for example `KEYHOP_TOKEN=$(keyhop unlock 6h) claude`. `keyhop run`, `keyhop list` and the MCP server (`keyhop serve`) use it. Each unlock has its own token; `--name LABEL` names it in the dialog and in `--status` |
+| Every agent | `keyhop unlock 12h --all` needs no token: every keyhop command and MCP server running as you uses it. A new one replaces the last |
+| What it allows | The same as an unlocked MCP server: list names, and run the programs you allowed with their secrets. Output is redacted as always |
+| What still asks | A program that isn't allowed yet, a one-time bypass, plan sessions, `keyhop allow`/`deny`/`add`/`remove`, `keyhop sync` and suite clients all ask as before. A token never returns a value and never changes a rule |
+| When it ends | At the time shown, at `keyhop lock`, at the MCP `lock_vault` tool, or when the computer restarts. After that the token is useless and commands ask for Touch ID again |
+| Where the key is | In the memory of a background keyhop process (the unlock agent) until the unlock ends. Never on disk, and never given to the caller: the unlock agent checks the token and runs the command itself |
+| Environment | Commands run by the unlock agent get the environment `keyhop unlock` was started in, not the caller's, and the caller's working folder |
+
+### sudo instead of Touch ID (macOS, opt-in)
+
+Over SSH or with the lid closed there is no Touch ID. Switch on sudo unlock once:
+
+```sh
+keyhop unlock --enable-sudo     # Touch ID, then your sudo password
+keyhop unlock 12h --sudo        # from then on: your sudo password, no dialog and no Touch ID
+keyhop unlock --disable-sudo    # delete the key copy
+```
+
+Root can't use the Secure Enclave key, so this stores a copy of the vault key that only root can read (`/var/db/keyhop`, mode 700). After that, **anything that gets root on this Mac can open the vault**, at any time, and a Mac with passwordless sudo is as open as automatic unlock. Vaults that never switch it on are unaffected. Run it as yourself: keyhop calls `sudo` for `cat` only, so none of keyhop runs as root, and `sudo keyhop unlock` is refused.
 
 ## Linked password tools
 
@@ -119,7 +157,7 @@ Put scripts in the `sync.d` folder (`~/.config/keyhop/sync.d` or `%APPDATA%\keyh
 | `run_session_step` | Result of the next approved step |
 | `close_session` | Revokes the plan and stops a running step |
 | `sync_secrets` | Steps run and counts |
-| `lock_vault` | Forgets the key and closes the session on this connection |
+| `lock_vault` | Forgets the key, closes the session on this connection and ends the timed unlock it was using |
 
 ### One approval for a plan
 
@@ -196,6 +234,7 @@ Updating a client changes its tree hash, so its installer reruns `keyhop client 
 | No shell | `run_with_secrets` runs the program directly, so `$TOKEN` in an argument is never expanded. |
 | Redaction | Values, plus their base64, hex and URL-encoded forms, are scrubbed from output. |
 | Unlock window | The MCP server keeps the key for `unlockMinutes` (default 15, in `config.json`). Rule changes always prompt again. |
+| Timed unlock | Only after a dialog and Touch ID / Windows Hello (or sudo, if you switched that on). The key stays in the unlock agent's memory and is wiped on time, checked against the clock so sleep can't stretch it. Tokens are 256 random bits; only their hash is kept. The allowlist and every dialog still apply. |
 
 ⚠️ **Limits**
 
@@ -208,6 +247,8 @@ Updating a client changes its tree hash, so its installer reruns `keyhop client 
 | A process running as you can read a running program's environment | On macOS, `ps eww` (so Claude's own shell) can see an env secret while the program runs. Prefer stdin or file for long-running programs |
 | Programs in folders you can write to | A file swapped between keyhop's hash check and launch runs with the secret. Be wary of allowing programs Claude could have written |
 | The install folder is yours to write | A process running as you could patch keyhop itself, then wait for your next unlock |
+| A timed unlock removes the Touch ID prompt, your last guard | Until it ends, a process holding the token (with `--all`, any process running as you) can run allowed programs with their secrets, as often as it likes. Keep unlocks short, prefer a token to `--all`, and `keyhop lock` when the work is done |
+| A token is a password | It is printed once, to standard output. Anything that can read the agent's environment can use it until the unlock ends |
 | Suite client checks run when keyhop starts | A process running as you could edit a client's files, start it, and restore them before it calls keyhop; or start keyhop and then `exec` the real client. The Touch ID prompt is the last guard: don't approve one you didn't expect |
 
 ## Develop
