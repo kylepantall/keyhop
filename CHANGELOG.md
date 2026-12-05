@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
 - Timed unlocks: `keyhop unlock 30m`, `6h`, `12h` or any length up to 24 hours (`45m`, `1h30m`) keeps the vault unlocked without Touch ID / Windows Hello on every command. A dialog says what the unlock allows and when it ends, with a picker to change the length, then Touch ID or Windows Hello starts it.
 - `keyhop unlock 6h` prints a token for one agent (`KEYHOP_TOKEN`, used by `keyhop run`, `keyhop list` and `keyhop serve`). `keyhop unlock 12h --all` unlocks for every keyhop command and MCP server running as you, with no token.
