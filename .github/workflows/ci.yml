@@ -6,7 +6,24 @@ on:
   pull_request:
 
 jobs:
+  # Docs-only pull requests skip the heavy jobs; ci-ok still reports.
+  changes:
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    outputs:
+      code: ${{ steps.c.outputs.code }}
+    steps:
+      - id: c
+        uses: orimovo/mergify-config/changes@v1
+        with:
+          # Both are copied into the Windows release zip by scripts/build-windows.ps1.
+          code-paths: |
+            README.md
+            LICENSE
   test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -86,3 +103,14 @@ jobs:
           & ./scripts/install.ps1 -NoSetup
           & (Join-Path $env:KEYHOP_INSTALL_DIR 'app\keyhop.exe') --version
           if ($LASTEXITCODE -ne 0) { throw 'installed keyhop.exe failed' }
+
+  # The one check the organization ruleset requires. It runs always, so a
+  # failed or cancelled job above turns it red instead of leaving it skipped.
+  ci-ok:
+    if: always()
+    needs: [changes, test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: orimovo/mergify-config/ci-ok@v1
+        with:
+          needs: ${{ toJSON(needs) }}
