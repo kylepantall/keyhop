@@ -19,7 +19,7 @@ export const compiled = typeof KEYHOP_COMPILED !== 'undefined' && KEYHOP_COMPILE
  */
 export const appRoot = compiled ? dirname(process.execPath) : fileURLToPath(new URL('..', import.meta.url));
 
-export const REPO = process.env.KEYHOP_REPO ?? 'kylepantall/keyhop';
+export const REPO = process.env.KEYHOP_REPO ?? 'orimovo/keyhop';
 
 /**
  * Full paths to Windows system programs. Windows searches the working
