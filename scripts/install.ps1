@@ -2,7 +2,7 @@
 # keyhop-hello.exe Windows Hello helper, checked against the release's
 # SHA256SUMS. Then runs "keyhop setup" on a first install.
 #
-#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/kylepantall/keyhop/main/scripts/install.ps1)))
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/orimovo/keyhop/main/scripts/install.ps1)))
 #
 # KEYHOP_RELEASE_DIR installs from a folder holding the zip and SHA256SUMS
 # (used by CI) instead of downloading.
@@ -23,7 +23,7 @@ function Write-Step([string]$Text) { Write-Host "`n==> $Text" }
 function Write-Info([string]$Text) { Write-Host "    $Text" }
 
 function Install-Keyhop {
-  $repo = if ($env:KEYHOP_REPO) { $env:KEYHOP_REPO } else { 'kylepantall/keyhop' }
+  $repo = if ($env:KEYHOP_REPO) { $env:KEYHOP_REPO } else { 'orimovo/keyhop' }
   if ($Help) {
     Write-Host 'Usage: install.ps1 [-Version <x.y.z>] [-Claude] [-NoSetup]'
     Write-Host "Installs a $repo release (default latest) under %LOCALAPPDATA%\keyhop\app and adds it to your user PATH."

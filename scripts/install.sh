@@ -4,7 +4,7 @@ set -euo pipefail
 # Installs keyhop from GitHub on macOS or Linux: a private Bun if needed, the
 # app, a launcher and, on macOS, the Touch ID helper built with swiftc.
 # KEYHOP_SOURCE_DIR installs from a local checkout instead of downloading.
-KEYHOP_REPO="${KEYHOP_REPO:-kylepantall/keyhop}"
+KEYHOP_REPO="${KEYHOP_REPO:-orimovo/keyhop}"
 BUN_VERSION=1.4.3
 
 step() { printf '\n==> %s\n' "$*"; }

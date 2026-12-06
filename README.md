@@ -1,6 +1,6 @@
 # keyhop
 
-[![CI](https://github.com/kylepantall/keyhop/actions/workflows/ci.yml/badge.svg)](https://github.com/kylepantall/keyhop/actions/workflows/ci.yml) [![MIT license](https://img.shields.io/badge/license-MIT-716e65)](LICENSE)
+[![CI](https://github.com/orimovo/keyhop/actions/workflows/ci.yml/badge.svg)](https://github.com/orimovo/keyhop/actions/workflows/ci.yml) [![MIT license](https://img.shields.io/badge/license-MIT-716e65)](LICENSE)
 
 Let Claude **use** your API keys without **seeing** them. keyhop syncs secrets from 1Password (and other password tools, or your own scripts) into a local encrypted vault. Use **Touch ID**, **Windows Hello**, or opt into **automatic unlock** under your local account. Claude runs commands with those secrets as environment variables. It never gets their values back.
 
@@ -9,16 +9,16 @@ Let Claude **use** your API keys without **seeing** them. keyhop syncs secrets f
 **macOS and Linux** (macOS needs the Xcode command line tools: `xcode-select --install`)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/kylepantall/keyhop/main/scripts/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/orimovo/keyhop/main/scripts/install.sh | bash
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/kylepantall/keyhop/main/scripts/install.ps1)))
+& ([scriptblock]::Create((irm https://raw.githubusercontent.com/orimovo/keyhop/main/scripts/install.ps1)))
 ```
 
-On Windows this installs the latest [release](https://github.com/kylepantall/keyhop/releases): `keyhop.exe` plus `keyhop-hello.exe` (the Windows Hello helper), checked against the release's `SHA256SUMS`. No PowerShell runs after install. You can also download `keyhop-windows-x64.zip` yourself, unzip it, and run `keyhop.exe setup`.
+On Windows this installs the latest [release](https://github.com/orimovo/keyhop/releases): `keyhop.exe` plus `keyhop-hello.exe` (the Windows Hello helper), checked against the release's `SHA256SUMS`. No PowerShell runs after install. You can also download `keyhop-windows-x64.zip` yourself, unzip it, and run `keyhop.exe setup`.
 
 On a first install on macOS or Windows the installer starts `keyhop setup`, which:
 
