@@ -44,11 +44,11 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           awk -v v="## $version" '$0 == v {on=1; next} /^## / {on=0} on' CHANGELOG.md > notes.md
           if [ ! -s notes.md ]; then echo "CHANGELOG.md has no ## $version section" >&2; exit 1; fi
-          cat >> notes.md <<'NOTES'
+          sed "s|__REPOSITORY__|$GITHUB_REPOSITORY|" >> notes.md <<'NOTES'
 
           **Windows:** install or update with
           ```powershell
-          & ([scriptblock]::Create((irm https://raw.githubusercontent.com/orimovo/keyhop/main/scripts/install.ps1)))
+          & ([scriptblock]::Create((irm https://raw.githubusercontent.com/__REPOSITORY__/main/scripts/install.ps1)))
           ```
           or `keyhop update`. The installer checks the download against `SHA256SUMS`. macOS installs from source with `install.sh`.
           NOTES
