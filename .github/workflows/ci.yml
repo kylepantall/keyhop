@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# The default for every job; a job that needs more says so itself.
+permissions:
+  contents: read
+
 jobs:
   # Docs-only pull requests skip the heavy jobs; ci-ok still reports.
   changes:
@@ -109,6 +113,8 @@ jobs:
   ci-ok:
     if: always()
     needs: [changes, test]
+    # Reads only the needs context: no token access at all.
+    permissions: {}
     runs-on: ubuntu-latest
     steps:
       - uses: orimovo/mergify-config/ci-ok@v1
